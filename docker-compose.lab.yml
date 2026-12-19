@@ -1,34 +1,35 @@
-# Override for a host that already runs MinIO, GROBID and Langfuse in other
-# compose projects (e.g. a home-lab server). Joins their Docker networks so the
-# platform reuses them instead of starting duplicates.
+# Override for a server that already runs MinIO and Langfuse in other compose
+# projects. This stack joins their Docker networks as an extra network and
+# reuses them; it never starts, stops or changes those containers.
 #
-#   docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d
-#
-# Find each network name with:
-#   docker inspect <container> --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
-# and set in .env:
-#   COMPOSE_PROFILES=monitoring          # no `bundled`: use the existing MinIO
-#   MINIO_NETWORK=...    S3_ENDPOINT=http://minio-lab:9000   S3_ACCESS_KEY=...  S3_SECRET_KEY=...
-#   GROBID_NETWORK=...   GROBID_URL=http://grobid:8070
-#   LANGFUSE_NETWORK=... LANGFUSE_HOST=http://langfuse-web:3000  LANGFUSE_PUBLIC_KEY=...  LANGFUSE_SECRET_KEY=...
+# Enabled through .env (see docs/DEPLOY-SERVER.md):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.lab.yml
+# Add :docker-compose.grobid-external.yml to also reuse an existing GROBID.
+
+x-lab-s3: &lab-s3
+  S3_ENDPOINT: ${S3_ENDPOINT:-http://minio-lab:9000}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY (existing MinIO credentials) in .env}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY (existing MinIO credentials) in .env}
 
 services:
   storage-init:
     networks: [default, lab-minio]
+    environment: *lab-s3
   airflow:
     networks: [default, lab-minio]
+    environment: *lab-s3
   spark-worker:
-    networks: [default, lab-minio, lab-grobid]
+    networks: [default, lab-minio]
+    environment: *lab-s3
   api:
     networks: [default, lab-langfuse]
+    environment:
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse-web:3000}
 
 networks:
   lab-minio:
     external: true
-    name: ${MINIO_NETWORK:?set MINIO_NETWORK in .env}
-  lab-grobid:
-    external: true
-    name: ${GROBID_NETWORK:?set GROBID_NETWORK in .env}
+    name: ${MINIO_NETWORK:-data-platform}
   lab-langfuse:
     external: true
-    name: ${LANGFUSE_NETWORK:?set LANGFUSE_NETWORK in .env}
+    name: ${LANGFUSE_NETWORK:-langfuse_network}

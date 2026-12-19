@@ -1,0 +1,18 @@
+# Optional: reuse an existing GROBID container (e.g. `grobid`) instead of the
+# `grobid` profile. Spark workers join its network and call it by name.
+# Without this file (or if GROBID is down) PDFs are parsed with pypdf.
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.lab.yml:docker-compose.grobid-external.yml
+#   GROBID_NETWORK=<network of the grobid container>
+#   GROBID_URL=http://grobid:8070
+
+services:
+  spark-worker:
+    networks: [default, lab-grobid]
+    environment:
+      GROBID_URL: ${GROBID_URL:-http://grobid:8070}
+
+networks:
+  lab-grobid:
+    external: true
+    name: ${GROBID_NETWORK:?set GROBID_NETWORK in .env (see docs/DEPLOY-SERVER.md)}

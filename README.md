@@ -97,13 +97,9 @@ Without `ANTHROPIC_API_KEY`, `/ask` still runs retrieval and returns the context
 
 ## Reusing existing infrastructure (home-lab server)
 
-If MinIO, GROBID and Langfuse already run on the host in other compose projects, don't start duplicates. Join their networks with the override file instead:
+If MinIO and Langfuse already run on the host in other compose projects, don't start duplicates. `docker-compose.lab.yml` joins their Docker networks instead, and `docker-compose.grobid-external.yml` optionally does the same for an existing GROBID. Block B of `.env.example` enables both through `COMPOSE_FILE`, so plain `docker compose up -d` picks them up.
 
-```bash
-docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d
-```
-
-`docker-compose.lab.yml` documents the `.env` values it needs (network names, endpoints and keys). Drop `bundled` from `COMPOSE_PROFILES` so the bundled MinIO isn't started.
+[docs/DEPLOY-SERVER.md](docs/DEPLOY-SERVER.md) is the step-by-step guide. It lists which services are reused and which are created, and has the start, check and stop commands, which affect only this project.
 
 ## Deploying to AWS
 
