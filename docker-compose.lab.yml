@@ -1,0 +1,34 @@
+# Override for a host that already runs MinIO, GROBID and Langfuse in other
+# compose projects (e.g. a home-lab server). Joins their Docker networks so the
+# platform reuses them instead of starting duplicates.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.lab.yml up -d
+#
+# Find each network name with:
+#   docker inspect <container> --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+# and set in .env:
+#   COMPOSE_PROFILES=monitoring          # no `bundled`: use the existing MinIO
+#   MINIO_NETWORK=...    S3_ENDPOINT=http://minio-lab:9000   S3_ACCESS_KEY=...  S3_SECRET_KEY=...
+#   GROBID_NETWORK=...   GROBID_URL=http://grobid:8070
+#   LANGFUSE_NETWORK=... LANGFUSE_HOST=http://langfuse-web:3000  LANGFUSE_PUBLIC_KEY=...  LANGFUSE_SECRET_KEY=...
+
+services:
+  storage-init:
+    networks: [default, lab-minio]
+  airflow:
+    networks: [default, lab-minio]
+  spark-worker:
+    networks: [default, lab-minio, lab-grobid]
+  api:
+    networks: [default, lab-langfuse]
+
+networks:
+  lab-minio:
+    external: true
+    name: ${MINIO_NETWORK:?set MINIO_NETWORK in .env}
+  lab-grobid:
+    external: true
+    name: ${GROBID_NETWORK:?set GROBID_NETWORK in .env}
+  lab-langfuse:
+    external: true
+    name: ${LANGFUSE_NETWORK:?set LANGFUSE_NETWORK in .env}

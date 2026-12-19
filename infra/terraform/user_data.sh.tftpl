@@ -1,0 +1,44 @@
+#!/bin/bash
+# Bootstraps the docker compose stack against S3 (no bundled MinIO).
+set -euxo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update
+apt-get install -y ca-certificates curl git unzip
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscli.zip
+unzip -q /tmp/awscli.zip -d /tmp && /tmp/aws/install
+
+git clone --branch "${repo_ref}" "${repo_url}" /opt/spark-kafka-rag-pipeline
+cd /opt/spark-kafka-rag-pipeline
+
+LLM_KEY=""
+%{ if llm_key_param != "" ~}
+LLM_KEY="$(aws ssm get-parameter --region ${region} --name '${llm_key_param}' --with-decryption --query Parameter.Value --output text)"
+%{ endif ~}
+
+cat > .env <<ENV
+COMPOSE_PROFILES=monitoring
+S3_ENDPOINT=https://s3.${region}.amazonaws.com
+S3_PATH_STYLE=false
+S3_ACCESS_KEY=
+S3_SECRET_KEY=
+AWS_REGION=${region}
+DOCS_BUCKET=${bucket}
+SPARK_WORKER_CORES=3
+SPARK_WORKER_MEMORY=6g
+ANTHROPIC_API_KEY=$LLM_KEY
+ENV
+chmod 600 .env
+
+%{ if api_public ~}
+# Publish the API on all interfaces (security group restricts who can reach it)
+sed -i 's/"127.0.0.1:18000:8000"/"18000:8000"/' docker-compose.yml
+%{ endif ~}
+
+docker compose build
+docker compose up -d

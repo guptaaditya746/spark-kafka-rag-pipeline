@@ -1,0 +1,260 @@
+# RAG data platform: object store -> Airflow/Spark -> Kafka -> embeddings -> Qdrant -> RAG API
+#
+# Profiles (set COMPOSE_PROFILES in .env):
+#   bundled     MinIO inside this stack (omit when pointing at an existing S3/MinIO)
+#   grobid      GROBID PDF parser (structure-aware parsing; pypdf fallback otherwise)
+#   monitoring  Prometheus + Grafana
+#   ui          Kafka UI
+#
+# Host ports are bound to 127.0.0.1 and chosen not to clash with common lab services.
+
+x-platform-env: &platform-env
+  S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+  S3_PATH_STYLE: ${S3_PATH_STYLE:-true}
+  AWS_REGION: ${AWS_REGION:-us-east-1}
+  DOCS_BUCKET: ${DOCS_BUCKET:-documents}
+  KAFKA_BOOTSTRAP: kafka:9092
+  KAFKA_CHUNKS_TOPIC: docs.chunks
+  QDRANT_URL: http://qdrant:6333
+  COLLECTION_NAME: ${COLLECTION_NAME:-documents}
+  GROBID_URL: ${GROBID_URL:-}
+  CHUNK_MAX_WORDS: ${CHUNK_MAX_WORDS:-220}
+  CHUNK_OVERLAP_WORDS: ${CHUNK_OVERLAP_WORDS:-40}
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  # ------------------------------------------------------------- streaming --
+  kafka:
+    image: apache/kafka:3.9.1
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:19094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_MESSAGE_MAX_BYTES: 5242880
+    ports: ["127.0.0.1:19094:9094"]
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on: { kafka: { condition: service_healthy } }
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        K=/opt/kafka/bin/kafka-topics.sh
+        $$K --bootstrap-server kafka:9092 --create --if-not-exists --topic docs.chunks \
+            --partitions $${CHUNK_TOPIC_PARTITIONS:-6} --replication-factor 1 --config compression.type=zstd
+        $$K --bootstrap-server kafka:9092 --create --if-not-exists --topic docs.chunks.dlq \
+            --partitions 1 --replication-factor 1
+        $$K --bootstrap-server kafka:9092 --describe --topic docs.chunks
+    restart: "no"
+
+  # --------------------------------------------------------------- storage --
+  minio:
+    profiles: [bundled]
+    image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio:latest}
+    restart: unless-stopped
+    logging: *logging
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+    ports: ["127.0.0.1:19100:9000", "127.0.0.1:19101:9001"]
+    volumes: [minio-data:/data]
+
+  storage-init:
+    build: { context: ., dockerfile: docker/app/Dockerfile }
+    image: rag-platform/app:${TAG:-dev}
+    environment: *platform-env
+    depends_on: { minio: { condition: service_started, required: false } }
+    command: ["python", "/scripts/init_storage.py"]
+    volumes: ["./scripts:/scripts:ro"]
+    restart: "no"
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.4
+    restart: unless-stopped
+    logging: *logging
+    ports: ["127.0.0.1:16333:6333"]
+    volumes: [qdrant-data:/qdrant/storage]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /readyz HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q 200 <&3'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # ------------------------------------------------------------ processing --
+  spark-master:
+    build: { context: ., dockerfile: docker/spark/Dockerfile }
+    image: rag-platform/spark:${TAG:-dev}
+    restart: unless-stopped
+    logging: *logging
+    command: ["spark-class", "org.apache.spark.deploy.master.Master", "--host", "spark-master", "--port", "7077", "--webui-port", "8080"]
+    ports: ["127.0.0.1:18081:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080 >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  spark-worker:
+    image: rag-platform/spark:${TAG:-dev}
+    restart: unless-stopped
+    logging: *logging
+    depends_on: { spark-master: { condition: service_healthy } }
+    command: ["spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077",
+              "--cores", "${SPARK_WORKER_CORES:-2}", "--memory", "${SPARK_WORKER_MEMORY:-3g}",
+              "--work-dir", "/opt/spark-work"]
+    environment: *platform-env
+    volumes: &code-mounts  # live code for development; images also bake it in
+      - ./src:/opt/platform/src:ro
+      - ./spark_jobs:/opt/platform/spark_jobs:ro
+    deploy:
+      replicas: ${SPARK_WORKERS:-1}
+
+  grobid:
+    profiles: [grobid]
+    image: ${GROBID_IMAGE:-grobid/grobid:0.9.0-full}
+    restart: unless-stopped
+    logging: *logging
+    ports: ["127.0.0.1:18070:8070"]
+
+  # ---------------------------------------------------------- orchestration --
+  airflow-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow}
+      POSTGRES_DB: airflow
+    volumes: [airflow-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 20
+
+  airflow:
+    build: { context: ., dockerfile: docker/airflow/Dockerfile }
+    image: rag-platform/airflow:${TAG:-dev}
+    hostname: airflow
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      airflow-db: { condition: service_healthy }
+      spark-master: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+      storage-init: { condition: service_completed_successfully }
+    command: ["airflow", "standalone"]
+    environment:
+      <<: *platform-env
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-db:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      # Lab convenience: every UI visitor is admin. The UI is bound to 127.0.0.1;
+      # put it behind SSO (e.g. Authentik) before exposing it.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      AIRFLOW_CONN_SPARK_DEFAULT: '{"conn_type": "spark", "host": "spark://spark-master", "port": 7077, "extra": {"deploy-mode": "client"}}'
+      DOCUMENT_PIPELINE_SCHEDULE: ${DOCUMENT_PIPELINE_SCHEDULE:-@hourly}
+      PIPELINE_MAX_DOCS: ${PIPELINE_MAX_DOCS:-}
+      SPARK_DRIVER_HOST: airflow
+    ports: ["127.0.0.1:18080:8080"]
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./src:/opt/platform/src:ro
+      - ./spark_jobs:/opt/platform/spark_jobs:ro
+
+  # ------------------------------------------------------- indexing & serving --
+  indexer:
+    image: rag-platform/app:${TAG:-dev}
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      kafka-init: { condition: service_completed_successfully }
+      qdrant: { condition: service_healthy }
+    command: ["python", "-m", "ragapp.indexer"]
+    environment:
+      <<: *platform-env
+      BATCH_SIZE: ${INDEX_BATCH_SIZE:-64}
+      # ONNX uses all cores by default; with N replicas on one host set this to cores/N
+      EMBED_THREADS: ${EMBED_THREADS:-}
+    deploy:
+      replicas: ${INDEXER_REPLICAS:-1}  # <= topic partitions; consumer group shares the load
+
+  api:
+    image: rag-platform/app:${TAG:-dev}
+    restart: unless-stopped
+    logging: *logging
+    depends_on: { qdrant: { condition: service_healthy } }
+    environment:
+      <<: *platform-env
+      API_KEY: ${API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}
+      LLM_EFFORT: ${LLM_EFFORT:-medium}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+    ports: ["127.0.0.1:18000:8000"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8000/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # ------------------------------------------------------------- monitoring --
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:19095:9090"]
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana-oss:12.1.0
+    restart: unless-stopped
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:13000:3000"]
+
+  kafka-ui:
+    profiles: [ui]
+    image: ghcr.io/kafbat/kafka-ui:v1.3.0
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    ports: ["127.0.0.1:18082:8080"]
+
+volumes:
+  kafka-data:
+  minio-data:
+  qdrant-data:
+  airflow-db:
