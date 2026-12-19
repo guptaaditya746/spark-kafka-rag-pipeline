@@ -98,10 +98,12 @@ async def locate_pages(citations: list[dict]) -> None:
         for c in citations:
             key = object_key(c.get("path"))
             c["page"] = None
-            if not key or not key.lower().endswith(".pdf") or not c.get("cited_text"):
+            # quoted spans: page of the quote; source references: page the chunk starts on
+            text = c.get("cited_text") or c.pop("locate_text", None)
+            if not key or not key.lower().endswith(".pdf") or not text:
                 continue
             try:
-                c["page"] = find_page(key, c["cited_text"])
+                c["page"] = find_page(key, text)
             except Exception as exc:  # the answer is still useful without a page
                 log.warning("page lookup failed for %s: %s", key, exc)
 

@@ -52,6 +52,10 @@
   .excerpt { font-size: 13.5px; color: var(--muted); }
   .excerpt mark { background: var(--mark); color: var(--ink); padding: 1px 0; border-radius: 2px; }
   .card.on .excerpt mark { background: var(--mark-strong); }
+  .badge { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; white-space: nowrap; }
+  .badge.quote { background: var(--mark); color: var(--ink); }
+  .badge.ref { background: var(--line); color: var(--muted); }
+  .note { margin-top: 10px; font-size: 13px; color: var(--muted); border-left: 3px solid var(--line); padding-left: 10px; }
   .empty { color: var(--muted); }
   .error { color: var(--err); }
   details { margin-top: 8px; font-size: 13px; }
@@ -79,6 +83,7 @@
   <section>
     <h2>Answer</h2>
     <div id="answer" class="empty">Answers appear here with numbered citations. Click a number to see the exact passage it comes from.</div>
+    <div class="note" id="note" hidden></div>
     <div class="meta" id="meta"></div>
   </section>
   <section>
@@ -144,6 +149,9 @@ function renderAnswer(res) {
 }
 
 function renderMeta(res) {
+  const note = $("note");
+  note.hidden = !(res.answer && res.note);
+  note.textContent = res.note || "";
   const m = $("meta"); m.replaceChildren();
   if (res.model) m.append(el("span", {}, res.model));
   if (res.usage) m.append(el("span", {}, `${res.usage.input_tokens} in / ${res.usage.output_tokens} out tokens`));
@@ -153,9 +161,16 @@ function renderMeta(res) {
 
 function renderCitations(res) {
   const box = $("sources"); box.className = ""; box.replaceChildren();
-  $("srcTitle").textContent = `Sources (${res.citations.length} cited passages)`;
+  const quotes = res.citation_mode !== "source_references";
+  $("srcTitle").textContent = quotes ? `Sources (${res.citations.length} cited passages)`
+                                     : `Sources (${res.citations.length} referenced chunks)`;
   for (const c of res.citations) {
     const ex = c.excerpt;
+    const isRef = c.type === "source_reference";
+    const ctx = isRef && res.contexts ? res.contexts[c.ref - 1] : null;
+    const body = isRef
+      ? (ctx ? (ctx.text.length > 480 ? ctx.text.slice(0, 480) + "…" : ctx.text) : "")
+      : (ex ? [ex.before, el("mark", {}, ex.highlight), ex.after] : el("mark", {}, c.cited_text || ""));
     const links = el("div", { class: "links" });
     if (c.doc_id) links.append(el("a", { href: fileUrl(c.doc_id, c.page), target: "_blank", rel: "noopener" },
                                   c.page ? `Open PDF at page ${c.page} ↗` : "Open original ↗"));
@@ -164,9 +179,11 @@ function renderCitations(res) {
       el("div", { class: "head" },
         el("span", { class: "num" }, `[${c.n}]`),
         el("span", { class: "title" }, c.title || c.doc_id || "document"),
-        c.page ? el("span", { class: "page" }, `p. ${c.page}`) : null),
+        isRef ? el("span", { class: "badge ref", title: "The model says it used this retrieved chunk. No exact quote was verified." }, "source reference")
+              : el("span", { class: "badge quote", title: "Exact supporting text, located in the chunk by the API." }, "exact quote"),
+        c.page ? el("span", { class: "page" }, isRef ? `starts p. ${c.page}` : `p. ${c.page}`) : null),
       links,
-      el("div", { class: "excerpt" }, ex ? [ex.before, el("mark", {}, ex.highlight), ex.after] : el("mark", {}, c.cited_text || ""))));
+      el("div", { class: "excerpt" }, body)));
   }
   if (res.contexts && res.contexts.length) box.append(renderContexts(res.contexts, true));
 }
@@ -210,7 +227,8 @@ $("search").addEventListener("click", () => run("search"));
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run("ask"); });
 
 api("/health").then((h) => {
-  $("status").textContent = `${h.points.toLocaleString()} chunks indexed · ` + (h.llm_enabled ? h.llm_model : "no LLM key: retrieval only");
+  $("status").textContent = `${h.points.toLocaleString()} chunks indexed · ` +
+    (h.llm_enabled ? `${h.llm_provider}: ${h.llm_model}` : (h.llm_provider === "none" ? "retrieval only" : "no LLM key: retrieval only"));
 }).catch((e) => { $("status").textContent = `API unreachable (${e.message})`; });
 </script>
 </body>

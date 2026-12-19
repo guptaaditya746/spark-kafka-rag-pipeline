@@ -20,7 +20,7 @@ from qdrant_client import models as qm
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
-from . import llm, sources
+from . import llm, llm_ollama, sources
 from .config import settings
 from .embedder import warmup
 from .metrics import ASK_LATENCY
@@ -91,9 +91,19 @@ async def health():
         "status": "ok",
         "collection": settings.collection_name,
         "points": info.points_count,
+        "llm_provider": llm.provider(),
         "llm_enabled": llm.llm_enabled(),
-        "llm_model": settings.llm_model,
+        "llm_model": llm.model_name(),
     }
+
+
+@app.get("/llm/status", dependencies=[Depends(require_api_key)])
+async def llm_status():
+    """Check the configured LLM provider without generating anything."""
+    info = {"provider": llm.provider(), "model": llm.model_name(), "enabled": llm.llm_enabled()}
+    if llm.provider() == "ollama":
+        info.update(base_url=settings.ollama_base_url, **await llm_ollama.status())
+    return info
 
 
 @app.get("/metrics", include_in_schema=False)
@@ -118,14 +128,10 @@ async def ask(req: AskRequest):
         if not hits:
             result = {"answer": "No indexed documents matched the question.", "citations": []}
         elif not llm.llm_enabled():
-            result = {
-                "answer": None,
-                "citations": [],
-                "note": "ANTHROPIC_API_KEY is not set: returning retrieved context only.",
-            }
+            result = {"answer": None, "citations": [], "note": llm.disabled_note()}
         else:
             with observation(
-                "generate", as_type="generation", model=settings.llm_model,
+                "generate", as_type="generation", model=llm.model_name(),
                 input={"question": req.question, "n_docs": len(hits)},
             ) as gen:
                 try:
@@ -137,6 +143,12 @@ async def ask(req: AskRequest):
                     raise HTTPException(status.HTTP_502_BAD_GATEWAY, "LLM request failed")
                 except anthropic.APIConnectionError:
                     raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "LLM unreachable")
+                except llm_ollama.LLMUnavailable as exc:
+                    log.error("%s", exc)
+                    raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Ollama unreachable or timed out")
+                except llm_ollama.LLMFailed as exc:
+                    log.error("%s", exc)
+                    raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc))
                 await sources.locate_pages(result["citations"])
                 gen.update(
                     output=result["answer"],

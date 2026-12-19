@@ -1,4 +1,7 @@
-"""Grounded answer generation with Claude.
+"""Grounded answer generation. Provider is chosen with LLM_PROVIDER.
+
+anthropic (this module): Claude with verified quoted-span citations.
+ollama (llm_ollama.py): a local model with unverified [n] source references.
 
 Each retrieved chunk is passed as its own `document` content block with
 citations enabled, so the answer comes back with machine-checkable citations
@@ -28,8 +31,26 @@ SYSTEM_PROMPT = """You answer questions about a document collection using only t
 _client: anthropic.AsyncAnthropic | None = None
 
 
+def provider() -> str:
+    return settings.llm_provider
+
+
 def llm_enabled() -> bool:
-    return bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"))
+    if provider() == "ollama":
+        return True  # no key needed; reachability is reported by /llm/status
+    if provider() == "anthropic":
+        return bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"))
+    return False
+
+
+def model_name() -> str | None:
+    return {"anthropic": settings.llm_model, "ollama": f"ollama/{settings.ollama_model}"}.get(provider())
+
+
+def disabled_note() -> str:
+    if provider() == "anthropic":
+        return "ANTHROPIC_API_KEY is not set: returning retrieved context only."
+    return "LLM_PROVIDER=none: returning retrieved context only."
 
 
 def get_client() -> anthropic.AsyncAnthropic:
@@ -89,6 +110,8 @@ def _citation(c, hits: list[dict]) -> dict:
             "after": text[b:b + CONTEXT_CHARS] + ("…" if b + CONTEXT_CHARS < len(text) else ""),
         }
     return {
+        "type": "quoted_span",  # exact supporting text, located by the API
+        "verified": span is not None,
         "excerpt": excerpt,
         "ref": (idx + 1) if idx is not None else None,  # 1-based position in `contexts`
         "cited_text": getattr(c, "cited_text", None),
@@ -140,6 +163,7 @@ def parse_response(response, hits: list[dict]) -> dict:
         segments.append({"text": text, "citations": nums})
 
     return {
+        "citation_mode": "quoted_spans",
         "answer": answer_text,
         "segments": segments,
         "citations": citations,
@@ -153,6 +177,16 @@ def parse_response(response, hits: list[dict]) -> dict:
 
 
 async def answer(question: str, hits: list[dict]) -> dict:
+    if provider() == "ollama":
+        from . import llm_ollama
+
+        result = await llm_ollama.answer(question, hits)
+        result["citation_mode"] = "source_references"
+        return result
+    return await _answer_anthropic(question, hits)
+
+
+async def _answer_anthropic(question: str, hits: list[dict]) -> dict:
     response = await get_client().beta.messages.create(
         model=settings.llm_model,
         max_tokens=settings.llm_max_tokens,

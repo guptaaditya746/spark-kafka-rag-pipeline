@@ -35,7 +35,7 @@ flowchart LR
 | Transport | Kafka 3.9 (KRaft) | Spark's Kafka sink publishes chunks keyed by `chunk_id`, zstd-compressed. A dead-letter topic receives invalid messages along with the error as a header. |
 | Embedding | fastembed (ONNX, CPU) | Dense `BAAI/bge-small-en-v1.5` (384-d) plus sparse BM25. Models are baked into the image, so containers start without internet access. |
 | Vector store | Qdrant 1.20 | Named dense and sparse vectors (IDF modifier) and payload indexes on `doc_id`, `source` and `run_id`. Point ids are `uuid5(chunk_id)`, so Kafka replays overwrite instead of duplicating. |
-| Serving | FastAPI and the Claude API | `/search` runs hybrid retrieval with server-side Reciprocal Rank Fusion. `/ask` sends each retrieved chunk to Claude as a `document` block with citations enabled, so answers carry verifiable cited spans. Server-side refusal fallback is enabled. |
+| Serving | FastAPI and the Claude API | `/search` runs hybrid retrieval with server-side Reciprocal Rank Fusion. `/ask` sends each retrieved chunk to Claude as a `document` block with citations enabled, so answers carry verifiable cited spans. Server-side refusal fallback is enabled. With `LLM_PROVIDER=ollama`, a local model answers instead (no API key), with unverified `[n]` source references. |
 | Observability | Prometheus, Grafana, Langfuse | Tracks indexing throughput, consumer lag, embed latency, search and ask latency, and LLM tokens. `/ask` produces Langfuse traces with retriever and generation spans. |
 | Deployment | Docker Compose and Terraform (AWS) | Infrastructure: an S3 data lake (KMS, versioning, lifecycle), a least-privilege IAM instance role, IMDSv2, access through SSM Session Manager (no SSH and no open ports by default), and an EC2 node bootstrapped by cloud-init. |
 
@@ -112,7 +112,9 @@ How it works, using only services already in the stack:
 4. **Original files.** `GET /documents/{doc_id}/file` streams the PDF from the object store, so the browser never needs direct MinIO access. `#page=N` opens it at the cited page in browsers that support it (Chrome, Firefox, Edge).
 5. **Tracing.** When Langfuse is configured, the answer includes a link to its trace. Set `LANGFUSE_PUBLIC_URL` to the Langfuse address as your browser reaches it.
 
-Citation fields in the `/ask` response: `n`, `position`, `ref` (index into `contexts`), `cited_text`, `start_char`, `end_char`, `excerpt`, `page`, `doc_id`, `chunk_id`, `title`, `source_url`.
+With `LLM_PROVIDER=ollama`, a small local model can't produce verified spans. Its `[n]` markers become `type: "source_reference"` citations (`verified: false`, no `excerpt`), pointing to the retrieved chunk and the page it starts on. The response then sets `citation_mode: "source_references"` rather than `"quoted_spans"`, and the UI labels each citation accordingly. See [docs/DEPLOY-SERVER.md](docs/DEPLOY-SERVER.md#ollama-local-answers).
+
+Citation fields in the `/ask` response: `type`, `verified`, `n`, `position`, `ref` (index into `contexts`), `cited_text`, `start_char`, `end_char`, `excerpt`, `page`, `doc_id`, `chunk_id`, `title`, `source_url`.
 
 ## Reusing existing infrastructure (home-lab server)
 

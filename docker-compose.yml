@@ -5,6 +5,7 @@
 #   grobid      GROBID PDF parser (structure-aware parsing; pypdf fallback otherwise)
 #   monitoring  Prometheus + Grafana
 #   ui          Kafka UI
+#   ollama-relay  private bridge to an Ollama that listens on the host's 127.0.0.1
 #
 # Host ports are bound to 127.0.0.1 and chosen not to clash with common lab services.
 
@@ -216,19 +217,44 @@ services:
     environment:
       <<: *platform-env
       API_KEY: ${API_KEY:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}  # anthropic | ollama | none
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-claude-opus-5-5}
       LLM_EFFORT: ${LLM_EFFORT:-medium}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:1b}
+      OLLAMA_CONNECT_TIMEOUT_S: ${OLLAMA_CONNECT_TIMEOUT_S:-5}
+      OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-120}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
+      OLLAMA_NUM_PREDICT: ${OLLAMA_NUM_PREDICT:-512}
+      OLLAMA_TEMPERATURE: ${OLLAMA_TEMPERATURE:-0.1}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-}
       LANGFUSE_PUBLIC_URL: ${LANGFUSE_PUBLIC_URL:-}  # browser URL for trace links
+    # host.docker.internal -> the Docker bridge gateway on the host (for Ollama)
+    extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:18000:8000"]
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:8000/health >/dev/null"]
       interval: 15s
       timeout: 5s
       retries: 10
+
+  # Ollama installed on the host normally listens on 127.0.0.1 only, which
+  # containers cannot reach. This relay listens on the Docker bridge gateway IP
+  # (reachable from containers and the host, not from the LAN or tailnet) and
+  # forwards to the host's loopback Ollama. Ollama itself is not changed.
+  ollama-relay:
+    profiles: [ollama-relay]
+    image: alpine/socat:1.8.0.3
+    restart: unless-stopped
+    logging: *logging
+    network_mode: host
+    command:
+      - "TCP-LISTEN:${OLLAMA_RELAY_PORT:-11434},bind=${OLLAMA_RELAY_BIND:-172.17.0.1},fork,reuseaddr"
+      - "TCP:${OLLAMA_UPSTREAM:-127.0.0.1:11434}"
 
   # ------------------------------------------------------------- monitoring --
   prometheus:
