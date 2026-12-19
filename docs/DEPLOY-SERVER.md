@@ -13,14 +13,14 @@ Everything this project creates has the compose project name
 
 | Need | Decision | How |
 |---|---|---|
-| Object storage | **Reuse `minio-lab`** | Joins network `data-platform`; endpoint `http://minio-lab:9000`; dedicated bucket `rag-documents` (created if missing; existing buckets untouched) |
+| Object storage | **Reuse `minio-lab`** | Airflow, Spark and the API join network `data-platform`; endpoint `http://minio-lab:9000`; dedicated bucket `rag-documents` (created if missing; existing buckets untouched). The API reads originals for citation page numbers and PDF links |
 | LLM tracing | **Reuse `langfuse-web`** | Joins network `langfuse_network`; host `http://langfuse-web:3000`; off until keys are set |
 | PDF parsing | **Optional: existing `grobid`**, default off | Stopped container; see [GROBID](#grobid-optional). Without it, PDFs are parsed with pypdf |
 | Kafka | **Create** (`kafka`, KRaft, 1 broker) | No Kafka on the host |
 | Qdrant | **Create** (`qdrant`) | No vector DB on the host |
 | Spark | **Create** (`spark-master`, `spark-worker`) | Not on the host |
 | Airflow | **Create** (`airflow`, plus its own `airflow-db` Postgres) | Metadata DB kept separate so no existing Postgres is touched |
-| Indexer, API | **Create** (`indexer`, `api`) | This project's code |
+| Indexer, API + UI | **Create** (`indexer`, `api`) | This project's code; the UI is served by `api` at `/ui` (no extra container) |
 | Prometheus/Grafana | Not started | Optional profile `monitoring` adds this project's own pair |
 
 New host ports, all bound to `127.0.0.1` and checked against the ports already in use:
@@ -28,7 +28,7 @@ New host ports, all bound to `127.0.0.1` and checked against the ports already i
 | Port | Service |
 |---|---|
 | 18080 | Airflow UI |
-| 18000 | RAG API |
+| 18000 | RAG API and Q&A UI (`/ui`) |
 | 18081 | Spark UI |
 | 16333 | Qdrant |
 | 19094 | Kafka (external listener) |
@@ -68,6 +68,7 @@ In `.env`, comment out block **A** and uncomment block **B**. Then fill in these
 | `AIRFLOW_DB_PASSWORD` | Any new random value. Used only by this project's `airflow-db`. |
 | `ANTHROPIC_API_KEY` | Optional. Without it, `/ask` returns retrieved passages only. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional. Create a project in your Langfuse UI and copy its API keys. |
+| `LANGFUSE_PUBLIC_URL` | Optional. Langfuse as your browser reaches it, e.g. `http://localhost:3004` through the SSH tunnel. Used for trace links in the UI. |
 | `API_KEY` | Optional. Requires an `x-api-key` header on `/search` and `/ask`. |
 
 `.env` is ignored by git. Keep secrets only there.
@@ -127,8 +128,11 @@ Only `docker compose down -v` deletes those volumes. Do not use
 **Reach the UIs from your laptop** through SSH. Over Tailscale, use the server's
 Tailscale name as `<server>`:
 ```bash
-ssh -N -L 18080:127.0.0.1:18080 -L 18000:127.0.0.1:18000 -L 18081:127.0.0.1:18081 <user>@<server>
+ssh -N -L 18080:127.0.0.1:18080 -L 18000:127.0.0.1:18000 -L 18081:127.0.0.1:18081 -L 3004:127.0.0.1:3004 <user>@<server>
 ```
+
+Then open http://localhost:18000/ui to ask questions and inspect citation highlights.
+If `API_KEY` is set, open `http://localhost:18000/ui?key=<API_KEY>` once; the browser remembers it.
 
 ## GROBID (optional)
 

@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask the documents</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e4e3de;
+    --accent: #2f5bd3; --accent-soft: #e8eefc; --mark: #ffe58a; --mark-strong: #ffcf33; --err: #b42318;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1e1e1c; --ink: #ecebe6; --muted: #9b9a94; --line: #33332f;
+            --accent: #8aa8ff; --accent-soft: #24304d; --mark: #5c4a00; --mark-strong: #806600; --err: #ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .status { margin-left: auto; color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  form { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
+  textarea { flex: 1 1 420px; min-height: 48px; resize: vertical; padding: 10px 12px; font: inherit; color: inherit;
+             background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  textarea:focus, input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; }
+  input[type=number] { width: 64px; }
+  button { font: inherit; border: 0; border-radius: 8px; padding: 10px 16px; cursor: pointer; background: var(--accent); color: #fff; font-weight: 600; }
+  button.secondary { background: var(--accent-soft); color: var(--accent); }
+  button:disabled { opacity: .55; cursor: progress; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; min-height: 120px; }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+  #answer { white-space: pre-wrap; }
+  .cite { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px;
+          margin: 0 1px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 11px;
+          font-weight: 700; vertical-align: 2px; cursor: pointer; border: 0; line-height: 1; }
+  .cite:hover, .cite.on { background: var(--accent); color: #fff; }
+  .seg.on { background: var(--accent-soft); border-radius: 3px; }
+  .meta { margin-top: 14px; color: var(--muted); font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .meta a { color: var(--accent); }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; transition: box-shadow .2s, border-color .2s; }
+  .card.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .card .head { display: flex; gap: 8px; align-items: baseline; }
+  .card .num { font-weight: 700; color: var(--accent); }
+  .card .title { font-weight: 600; flex: 1; }
+  .card .links { display: flex; gap: 10px; font-size: 12px; margin: 4px 0 8px; flex-wrap: wrap; }
+  .card .links a { color: var(--accent); text-decoration: none; }
+  .card .links a:hover { text-decoration: underline; }
+  .card .page { font-size: 12px; color: var(--muted); }
+  .excerpt { font-size: 13.5px; color: var(--muted); }
+  .excerpt mark { background: var(--mark); color: var(--ink); padding: 1px 0; border-radius: 2px; }
+  .card.on .excerpt mark { background: var(--mark-strong); }
+  .empty { color: var(--muted); }
+  .error { color: var(--err); }
+  details { margin-top: 8px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--muted); }
+  .ctx { padding: 8px 0; border-top: 1px solid var(--line); }
+  .ctx:first-of-type { border-top: 0; }
+  .ctx .t { font-weight: 600; font-size: 13px; }
+  .ctx .x { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ask the documents</h1>
+  <span class="status" id="status">connecting…</span>
+</header>
+<main>
+  <form id="form">
+    <textarea id="q" placeholder="Ask a question about the indexed documents…" required></textarea>
+    <div class="controls">
+      <label title="number of chunks retrieved">k <input id="k" type="number" min="1" max="30" value="8"></label>
+      <button type="submit" id="ask">Ask</button>
+      <button type="button" id="search" class="secondary">Search only</button>
+    </div>
+  </form>
+  <section>
+    <h2>Answer</h2>
+    <div id="answer" class="empty">Answers appear here with numbered citations. Click a number to see the exact passage it comes from.</div>
+    <div class="meta" id="meta"></div>
+  </section>
+  <section>
+    <h2 id="srcTitle">Sources</h2>
+    <div id="sources" class="empty">Cited passages are highlighted inside their source chunk, with a link to the page in the original PDF.</div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+// Optional API key: /ui?key=... (kept in this browser only)
+if (params.get("key")) localStorage.setItem("ragApiKey", params.get("key"));
+const apiKey = localStorage.getItem("ragApiKey") || "";
+
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
+  }
+  for (const c of children.flat()) if (c != null) n.append(c instanceof Node ? c : String(c));
+  return n;
+}
+
+async function api(path, body) {
+  const headers = { "content-type": "application/json" };
+  if (apiKey) headers["x-api-key"] = apiKey;
+  const r = await fetch(path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
+  if (!r.ok) throw new Error(`${r.status} ${(await r.json().catch(() => ({}))).detail || r.statusText}`);
+  return r.json();
+}
+
+function fileUrl(docId, page) {
+  const q = apiKey ? `?key=${encodeURIComponent(apiKey)}` : "";
+  return `/documents/${docId}/file${q}${page ? `#page=${page}` : ""}`;
+}
+
+function select(n) {
+  document.querySelectorAll(".on").forEach((x) => x.classList.remove("on"));
+  document.querySelectorAll(`[data-n="${n}"]`).forEach((x) => x.classList.add("on"));
+  document.querySelectorAll(`.seg[data-ns~="${n}"]`).forEach((x) => x.classList.add("on"));
+  const card = $(`card-${n}`);
+  if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function renderAnswer(res) {
+  const box = $("answer");
+  box.className = ""; box.replaceChildren();
+  if (!res.answer) {
+    box.className = "empty";
+    box.textContent = res.note || "No answer.";
+    return;
+  }
+  const segs = res.segments && res.segments.length ? res.segments : [{ text: res.answer, citations: [] }];
+  segs.forEach((s, i) => {
+    let text = s.text;
+    if (i === 0) text = text.replace(/^\s+/, "");
+    if (i === segs.length - 1) text = text.replace(/\s+$/, "");
+    const span = el("span", { class: s.citations.length ? "seg" : "", "data-ns": s.citations.join(" ") }, text);
+    box.append(span);
+    for (const n of s.citations)
+      box.append(el("button", { class: "cite", "data-n": n, title: `source ${n}`, onclick: () => select(n) }, n));
+  });
+}
+
+function renderMeta(res) {
+  const m = $("meta"); m.replaceChildren();
+  if (res.model) m.append(el("span", {}, res.model));
+  if (res.usage) m.append(el("span", {}, `${res.usage.input_tokens} in / ${res.usage.output_tokens} out tokens`));
+  if (res.latency_ms != null) m.append(el("span", {}, `${(res.latency_ms / 1000).toFixed(1)} s`));
+  if (res.trace_url) m.append(el("a", { href: res.trace_url, target: "_blank", rel: "noopener" }, "Langfuse trace ↗"));
+}
+
+function renderCitations(res) {
+  const box = $("sources"); box.className = ""; box.replaceChildren();
+  $("srcTitle").textContent = `Sources (${res.citations.length} cited passages)`;
+  for (const c of res.citations) {
+    const ex = c.excerpt;
+    const links = el("div", { class: "links" });
+    if (c.doc_id) links.append(el("a", { href: fileUrl(c.doc_id, c.page), target: "_blank", rel: "noopener" },
+                                  c.page ? `Open PDF at page ${c.page} ↗` : "Open original ↗"));
+    if (c.source_url) links.append(el("a", { href: c.source_url, target: "_blank", rel: "noopener" }, "Source page ↗"));
+    box.append(el("div", { class: "card", id: `card-${c.n}`, "data-n": c.n, onmouseenter: () => select(c.n) },
+      el("div", { class: "head" },
+        el("span", { class: "num" }, `[${c.n}]`),
+        el("span", { class: "title" }, c.title || c.doc_id || "document"),
+        c.page ? el("span", { class: "page" }, `p. ${c.page}`) : null),
+      links,
+      el("div", { class: "excerpt" }, ex ? [ex.before, el("mark", {}, ex.highlight), ex.after] : el("mark", {}, c.cited_text || ""))));
+  }
+  if (res.contexts && res.contexts.length) box.append(renderContexts(res.contexts, true));
+}
+
+function renderContexts(contexts, collapsed) {
+  const list = contexts.map((h, i) => el("div", { class: "ctx" },
+    el("div", { class: "t" }, `${i + 1}. ${h.title || h.doc_id}`, h.score != null ? `  · score ${h.score.toFixed(3)}` : ""),
+    el("div", { class: "x" }, h.text.length > 420 ? h.text.slice(0, 420) + "…" : h.text),
+    h.doc_id ? el("a", { href: fileUrl(h.doc_id), target: "_blank", rel: "noopener", class: "x" }, "Open original ↗") : null));
+  if (!collapsed) { const d = el("div"); d.append(...list); return d; }
+  return el("details", {}, el("summary", {}, `All ${contexts.length} retrieved chunks`), list);
+}
+
+async function run(mode) {
+  const q = $("q").value.trim(); if (!q) return;
+  const k = Number($("k").value) || 8;
+  $("ask").disabled = $("search").disabled = true;
+  $("answer").className = "empty"; $("answer").textContent = mode === "ask" ? "Retrieving and answering…" : "Searching…";
+  $("meta").replaceChildren(); $("sources").replaceChildren();
+  try {
+    if (mode === "ask") {
+      const res = await api("/ask", { question: q, k });
+      renderAnswer(res); renderMeta(res);
+      if (res.citations && res.citations.length) renderCitations(res);
+      else if (res.contexts) { $("srcTitle").textContent = `Retrieved chunks (${res.contexts.length})`; $("sources").append(renderContexts(res.contexts, false)); }
+    } else {
+      const res = await api("/search", { query: q, k });
+      $("answer").textContent = "Search only: retrieved chunks are listed on the right.";
+      $("srcTitle").textContent = `Retrieved chunks (${res.hits.length})`;
+      $("sources").append(renderContexts(res.hits, false));
+    }
+  } catch (e) {
+    $("answer").className = "error"; $("answer").textContent = `Request failed: ${e.message}`;
+  } finally {
+    $("ask").disabled = $("search").disabled = false;
+  }
+}
+
+$("form").addEventListener("submit", (e) => { e.preventDefault(); run("ask"); });
+$("search").addEventListener("click", () => run("search"));
+$("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run("ask"); });
+
+api("/health").then((h) => {
+  $("status").textContent = `${h.points.toLocaleString()} chunks indexed · ` + (h.llm_enabled ? h.llm_model : "no LLM key: retrieval only");
+}).catch((e) => { $("status").textContent = `API unreachable (${e.message})`; });
+</script>
+</body>
+</html>

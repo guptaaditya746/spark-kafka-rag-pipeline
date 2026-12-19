@@ -9,3 +9,4 @@ pydantic-settings>=2.5
 prometheus-client>=0.20
 langfuse>=3.3,<6
 boto3>=1.34
+pypdf>=6,<8

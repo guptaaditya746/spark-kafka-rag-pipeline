@@ -34,7 +34,20 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 16000
     rag_top_k: int = 8
 
-    @field_validator("embed_threads", "qdrant_api_key", mode="before")
+    # Object store holding the original documents (citation page lookup, PDF links)
+    s3_endpoint: str | None = None
+    s3_access_key: str | None = None
+    s3_secret_key: str | None = None
+    s3_path_style: bool = True
+    aws_region: str = "us-east-1"
+    docs_bucket: str = "documents"
+
+    # Browser-facing Langfuse URL for trace links (the API itself may reach
+    # Langfuse on an internal name such as http://langfuse-web:3000)
+    langfuse_public_url: str | None = None
+
+    @field_validator("embed_threads", "qdrant_api_key", "s3_endpoint", "s3_access_key",
+                     "s3_secret_key", "langfuse_public_url", mode="before")
     @classmethod
     def _empty_is_none(cls, v):
         # docker compose passes unset optional vars as "" rather than omitting them

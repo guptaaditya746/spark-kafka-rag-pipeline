@@ -34,20 +34,50 @@ def test_build_content_one_document_block_per_hit():
 
 
 def test_parse_response_maps_citations_to_chunks():
-    cit = NS(type="char_location", document_index=1, cited_text="beta is great")
+    text_b = "Intro. The beta method is great at recall. More text."
+    a0 = text_b.index("beta")
+    cit = NS(type="char_location", document_index=1, cited_text="beta method is great",
+             start_char_index=a0, end_char_index=a0 + len("beta method is great"))
     resp = NS(
         content=[
             NS(type="thinking", thinking=""),
             NS(type="text", text="Answer: ", citations=None),
-            NS(type="text", text="beta.", citations=[cit]),
+            NS(type="text", text="beta.", citations=[cit, cit]),  # duplicate is collapsed
         ],
         model="claude-opus-5-5",
         stop_reason="end_turn",
         usage=NS(input_tokens=100, output_tokens=10),
     )
-    hits = [{"chunk_id": "a:0", "doc_id": "a"}, {"chunk_id": "b:3", "doc_id": "b", "title": "B"}]
+    hits = [{"chunk_id": "a:0", "doc_id": "a", "text": "x"},
+            {"chunk_id": "b:3", "doc_id": "b", "title": "B", "text": text_b, "path": "s3a://documents/raw/b.pdf"}]
     out = llm.parse_response(resp, hits)
     assert out["answer"] == "Answer: beta."
-    assert out["citations"] == [
-        {"ref": 2, "cited_text": "beta is great", "chunk_id": "b:3", "doc_id": "b", "title": "B", "source_url": None}
-    ]
+    assert out["segments"] == [{"text": "Answer: ", "citations": []}, {"text": "beta.", "citations": [1]}]
+    [c] = out["citations"]
+    assert (c["n"], c["ref"], c["chunk_id"], c["doc_id"], c["path"]) == (1, 2, "b:3", "b", "s3a://documents/raw/b.pdf")
+    assert c["position"] == len("Answer: beta.")  # marker goes after the cited sentence
+    assert c["excerpt"] == {"before": "Intro. The ", "highlight": "beta method is great", "after": " at recall. More text."}
+
+
+def test_highlight_span_falls_back_to_search_when_offsets_disagree():
+    text = "alpha beta gamma"
+    assert llm.highlight_span(text, "beta", 6, 10) == (6, 10)
+    assert llm.highlight_span(text, "beta", 0, 3) == (6, 10)  # wrong offsets: search instead
+    assert llm.highlight_span(text, "delta", 0, 3) is None
+
+
+def test_find_page_tolerates_pdf_line_breaks_and_hyphenation(monkeypatch):
+    from ragapp import sources
+
+    pages = ["Title page", "We propose a re-\ntrieval augmented model.\nIt works", "Results"]
+    monkeypatch.setattr(sources, "_page_texts", lambda key: tuple(sources._norm(p) for p in pages))
+    assert sources.find_page("k.pdf", "We propose a retrieval augmented model.") == 2
+    assert sources.find_page("k.pdf", "nowhere in this document at all") is None
+
+
+def test_object_key_only_for_configured_bucket():
+    from ragapp import sources
+
+    assert sources.object_key("s3a://documents/raw/arxiv/1.pdf") == "raw/arxiv/1.pdf"
+    assert sources.object_key("s3a://other-bucket/raw/1.pdf") is None
+    assert sources.object_key(None) is None

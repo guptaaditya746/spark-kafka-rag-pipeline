@@ -56,29 +56,92 @@ def build_content(question: str, hits: list[dict]) -> list[dict]:
     return blocks
 
 
-def parse_response(response, hits: list[dict]) -> dict:
-    """Flatten text blocks into an answer and map citations back to chunks."""
-    answer_parts: list[str] = []
-    citations: list[dict] = []
-    for block in response.content:
-        if block.type != "text":
-            continue  # thinking / fallback markers
-        answer_parts.append(block.text)
-        for c in getattr(block, "citations", None) or []:
-            idx = getattr(c, "document_index", None)
-            hit = hits[idx] if idx is not None and 0 <= idx < len(hits) else {}
-            citations.append(
-                {
-                    "ref": (idx + 1) if idx is not None else None,
-                    "cited_text": getattr(c, "cited_text", None),
-                    "chunk_id": hit.get("chunk_id"),
-                    "doc_id": hit.get("doc_id"),
-                    "title": hit.get("title"),
-                    "source_url": hit.get("source_url"),
-                }
-            )
+CONTEXT_CHARS = 280  # text shown on each side of a highlight
+
+
+def highlight_span(text: str, cited: str | None, start: int | None, end: int | None) -> tuple[int, int] | None:
+    """Return the (start, end) of the cited passage in ``text``.
+
+    Trusts the API's char_location offsets when they reproduce the cited text,
+    otherwise falls back to searching for it (e.g. whitespace differences).
+    """
+    if not text or not cited:
+        return None
+    if start is not None and end is not None and 0 <= start < end <= len(text):
+        if text[start:end].strip() == cited.strip():
+            return start, end
+    i = text.find(cited.strip())
+    return (i, i + len(cited.strip())) if i >= 0 else None
+
+
+def _citation(c, hits: list[dict]) -> dict:
+    idx = getattr(c, "document_index", None)
+    hit = hits[idx] if idx is not None and 0 <= idx < len(hits) else {}
+    cited = getattr(c, "cited_text", None)
+    span = highlight_span(hit.get("text") or "", cited,
+                          getattr(c, "start_char_index", None), getattr(c, "end_char_index", None))
+    excerpt = None
+    if span:
+        text, (a, b) = hit["text"], span
+        excerpt = {
+            "before": ("…" if a > CONTEXT_CHARS else "") + text[max(0, a - CONTEXT_CHARS):a],
+            "highlight": text[a:b],
+            "after": text[b:b + CONTEXT_CHARS] + ("…" if b + CONTEXT_CHARS < len(text) else ""),
+        }
     return {
-        "answer": "".join(answer_parts).strip(),
+        "excerpt": excerpt,
+        "ref": (idx + 1) if idx is not None else None,  # 1-based position in `contexts`
+        "cited_text": getattr(c, "cited_text", None),
+        # char_location offsets into the chunk text: the exact highlight span
+        "start_char": getattr(c, "start_char_index", None),
+        "end_char": getattr(c, "end_char_index", None),
+        "chunk_id": hit.get("chunk_id"),
+        "doc_id": hit.get("doc_id"),
+        "title": hit.get("title"),
+        "source_url": hit.get("source_url"),
+        "path": hit.get("path"),
+    }
+
+
+def parse_response(response, hits: list[dict]) -> dict:
+    """Flatten text blocks into an answer and map citations back to chunks.
+
+    Returns ``answer`` plus ``segments`` (the answer split where citations
+    attach, each with the citation numbers it carries) and a de-duplicated
+    ``citations`` list. Each citation has a ``position`` (character offset in
+    ``answer`` where its marker goes) and the highlight span inside its chunk.
+    """
+    raw_parts: list[tuple[str, list]] = []
+    for block in response.content:
+        if block.type == "text":  # skip thinking / fallback markers
+            raw_parts.append((block.text, list(getattr(block, "citations", None) or [])))
+
+    raw = "".join(t for t, _ in raw_parts)
+    lead = len(raw) - len(raw.lstrip())
+    answer_text = raw.strip()
+
+    citations: list[dict] = []
+    by_key: dict[tuple, int] = {}
+    segments: list[dict] = []
+    offset = 0
+    for text, cits in raw_parts:
+        offset += len(text)
+        nums: list[int] = []
+        for c in cits:
+            item = _citation(c, hits)
+            key = (item["chunk_id"], item["start_char"], item["end_char"], item["cited_text"])
+            if key not in by_key:
+                item["n"] = len(citations) + 1
+                item["position"] = max(0, min(len(answer_text), offset - lead - (len(text) - len(text.rstrip()))))
+                by_key[key] = item["n"]
+                citations.append(item)
+            if by_key[key] not in nums:
+                nums.append(by_key[key])
+        segments.append({"text": text, "citations": nums})
+
+    return {
+        "answer": answer_text,
+        "segments": segments,
         "citations": citations,
         "model": response.model,
         "stop_reason": response.stop_reason,

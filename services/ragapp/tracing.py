@@ -35,6 +35,22 @@ def observation(name: str, as_type: str = "span", **kwargs):
         yield obs
 
 
+def trace_url() -> str | None:
+    """Link to the current trace in the Langfuse UI, or None when tracing is off."""
+    if _lf is None:
+        return None
+    try:
+        url = _lf.get_trace_url()
+    except Exception as exc:  # e.g. Langfuse unreachable: never fail the request
+        log.debug("no trace url: %s", exc)
+        return None
+    public = os.getenv("LANGFUSE_PUBLIC_URL")
+    host = (os.getenv("LANGFUSE_BASE_URL") or os.getenv("LANGFUSE_HOST") or "").rstrip("/")
+    if url and public and host and url.startswith(host):
+        url = public.rstrip("/") + url[len(host):]
+    return url
+
+
 def flush() -> None:
     if _lf is not None:
         _lf.flush()

@@ -21,9 +21,10 @@ services:
   spark-worker:
     networks: [default, lab-minio]
     environment: *lab-s3
-  api:
-    networks: [default, lab-langfuse]
+  api:  # MinIO: citation page lookup + original files for the UI
+    networks: [default, lab-minio, lab-langfuse]
     environment:
+      <<: *lab-s3
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse-web:3000}
 
 networks:

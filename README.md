@@ -87,6 +87,7 @@ make ask Q="what failure modes of RAG do these papers report?"
 |---|---|
 | Airflow | http://localhost:18080 |
 | Spark master | http://localhost:18081 |
+| **Q&A UI with citation highlights** | http://localhost:18000/ui |
 | RAG API docs | http://localhost:18000/docs |
 | Qdrant dashboard | http://localhost:16333/dashboard |
 | MinIO console | http://localhost:19101 |
@@ -94,6 +95,24 @@ make ask Q="what failure modes of RAG do these papers report?"
 | Kafka UI (profile `ui`) | http://localhost:18082 |
 
 Without `ANTHROPIC_API_KEY`, `/ask` still runs retrieval and returns the context it would have sent.
+
+## Citation highlights
+
+`/ask` returns more than a list of sources. For every claim it returns the exact supporting passage and the page it sits on in the original file. The UI at `/ui` shows this: click a citation number to see the cited passage highlighted inside its chunk, with a link that opens the original PDF at that page.
+
+![Citation highlights in the UI](docs/img/ui-citations.png)
+
+*Screenshot of the UI against the live sandbox stack. The answer text is a simulated model reply, because the sandbox had no API key; retrieval, highlight spans, page numbers and PDF links are real.*
+
+How it works, using only services already in the stack:
+
+1. **Exact spans.** Each chunk goes to Claude as a `document` block with citations enabled. Claude returns `cited_text` plus character offsets into that chunk. The API checks that the offsets reproduce the cited text, and falls back to searching for it when they don't. It then returns `excerpt: {before, highlight, after}`.
+2. **Answer positions.** Each citation gets a number `n` and a `position` in the answer, the point where its marker goes. `segments` gives the answer already split at those points.
+3. **Page numbers.** Chunks don't store page numbers. The original file is still in MinIO/S3, so the API extracts each page's text once per document and caches it (documents are content-addressed, so the cache never goes stale). It then looks for the cited passage, comparing letters and digits only, so line breaks and hyphenation don't matter. On 40 sentences sampled at random from indexed chunks, it found the page for 39.
+4. **Original files.** `GET /documents/{doc_id}/file` streams the PDF from the object store, so the browser never needs direct MinIO access. `#page=N` opens it at the cited page in browsers that support it (Chrome, Firefox, Edge).
+5. **Tracing.** When Langfuse is configured, the answer includes a link to its trace. Set `LANGFUSE_PUBLIC_URL` to the Langfuse address as your browser reaches it.
+
+Citation fields in the `/ask` response: `n`, `position`, `ref` (index into `contexts`), `cited_text`, `start_char`, `end_char`, `excerpt`, `page`, `doc_id`, `chunk_id`, `title`, `source_url`.
 
 ## Reusing existing infrastructure (home-lab server)
 
@@ -119,7 +138,7 @@ This creates the bucket, IAM role and instance. To use `/ask`, first store the L
 src/docproc/              pure-Python parsing (GROBID/pypdf) + chunking; runs inside Spark executors
 spark_jobs/               parse_and_chunk.py — the Spark batch job
 airflow/dags/             document_pipeline.py — Airflow 3 DAG
-services/ragapp/          indexer (Kafka→Qdrant) and API (/search, /ask)
+services/ragapp/          indexer (Kafka→Qdrant), API (/search, /ask, /documents) and the /ui page (static/)
 scripts/                  arXiv fetcher, storage init
 docker/                   images: spark (also the Airflow driver base), airflow, app
 monitoring/               Prometheus scrape config, Grafana dashboard

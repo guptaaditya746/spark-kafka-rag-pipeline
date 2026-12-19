@@ -222,6 +222,7 @@ services:
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+      LANGFUSE_PUBLIC_URL: ${LANGFUSE_PUBLIC_URL:-}  # browser URL for trace links
     ports: ["127.0.0.1:18000:8000"]
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:8000/health >/dev/null"]
