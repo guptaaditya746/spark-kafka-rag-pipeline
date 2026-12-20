@@ -162,7 +162,10 @@ tests/                    unit tests + Qdrant integration test
 
 ## Research notes
 
-[AI Engineering Implementation Radar, 20 Dec 2026](docs/research/ai-engineering-radar-2026-12-20.md) is a reading list of recent open-source techniques relevant to this pipeline. It covers source-span alignment for citations, verifier testing, entity reconciliation, executable evaluation worlds and statistically valid human audits, each with code links and a suggested experiment.
+Two reading lists of recent open-source techniques relevant to this pipeline, each with code links and a suggested experiment:
+
+- [AI Engineering Radar: verification and reconciliation (20 Dec 2026)](docs/research/ai-engineering-radar-2026-12-20.md): source-span alignment for citations, verifier testing, entity reconciliation, executable evaluation worlds and statistically valid human audits.
+- [AI Engineering Radar: semantic query processing (20 Dec 2026)](docs/research/ai-engineering-radar-2026-12-20-semantic-query.md): probabilistic semantic SQL, semantic materialized views, agent-guided plan search, semantic cardinality benchmarks, evidence-backed verification and synthetic causal evaluation.
 
 ## Credits
 
