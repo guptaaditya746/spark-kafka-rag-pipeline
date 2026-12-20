@@ -160,6 +160,10 @@ tests/                    unit tests + Qdrant integration test
 | `INDEXER_REPLICAS`, `EMBED_THREADS` | 1, all cores | streaming scale-out (≤ topic partitions = 6) |
 | `LLM_MODEL`, `LLM_EFFORT` | `claude-opus-5-5`, `medium` | answer quality vs. latency and cost |
 
+## Research notes
+
+[AI Engineering Implementation Radar, 20 Dec 2026](docs/research/ai-engineering-radar-2026-12-20.md) is a reading list of recent open-source techniques relevant to this pipeline. It covers source-span alignment for citations, verifier testing, entity reconciliation, executable evaluation worlds and statistically valid human audits, each with code links and a suggested experiment.
+
 ## Credits
 
 This project combines and extends two MIT-licensed repositories (see [NOTICE.md](NOTICE.md)):
