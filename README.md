@@ -1,4 +1,15 @@
-# spark-kafka-rag-pipeline
+# Distributed RAG Pipeline for Scientific Documents
+
+Can a reader trace a generated answer back to the right page after a failed indexing run? This pipeline separates document processing, search and passage verification.
+
+**Try it offline** with Python 3.10+ from the repository root.
+
+```sh
+python3 examples/replay.py
+python3 -m pytest -q tests/test_replay.py
+```
+
+The first command needs only the standard library. Two synthetic papers go through the project chunker. After one interrupted write, replay produces two points and the next scan emits zero writes. The second command requires pytest. [Inspect the failure sequence and recovery options](docs/replay.md).
 
 An end-to-end data platform that turns a pile of documents into knowledge an LLM can use. It lands raw PDFs in object storage. **Apache Airflow** schedules **Apache Spark** to parse and chunk them. **Apache Kafka** streams the chunks to an embedding service, which writes dense and sparse vectors to **Qdrant**. A FastAPI service answers questions with **Claude**, and every answer comes with citations to the exact chunks it used. The same `docker compose` stack runs on a laptop, on a home-lab server or on a single AWS EC2 node (Terraform included).
 
